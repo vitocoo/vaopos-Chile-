@@ -1,4 +1,4 @@
-/* vao-comun.js — v046.3: las pantallas abren al instante con la copia que ya guardó el POS en esta pestaña (configuración hasta 30 min, productos hasta 10 min) y la confirman con el servidor enseguida, sin esperar; el servidor sigue validando cada operación. v045.6: VAO.iniciar tolera pantallas sin contenedores estándar. v045.5: indicador de conexión, «Conectando…» al abrir (nunca pantalla en blanco), buscador sin tildes que avisa mientras carga y no se queda vacío si falla. v045.3: «← POS» vuelve atrás (el POS aparece al instante, sin recargar todo) cuando se llegó desde el POS. v045.2: WhatsApp con número internacional (54 9 …) y primero WhatsApp Business (regla de oro, 13/11/2026). v044.1 (STAGING AR). v044.1: aplicaciones base (sin prestación), menú para cambiar de aplicación con la misma sesión, P3 PRO.
+/* vao-comun.js — v046.6: cada pedido declara pantalla, versión de pantalla, versión de esta base y dispositivo (cli, para la bitácora del servidor); VAO.version = 046.6 (versiones.json «comun» avisa si hay una nueva); mensaje de sin conexión honesto (puede haberse guardado). v046.3: las pantallas abren al instante con la copia que ya guardó el POS en esta pestaña (configuración hasta 30 min, productos hasta 10 min) y la confirman con el servidor enseguida, sin esperar; el servidor sigue validando cada operación. v045.6: VAO.iniciar tolera pantallas sin contenedores estándar. v045.5: indicador de conexión, «Conectando…» al abrir (nunca pantalla en blanco), buscador sin tildes que avisa mientras carga y no se queda vacío si falla. v045.3: «← POS» vuelve atrás (el POS aparece al instante, sin recargar todo) cuando se llegó desde el POS. v045.2: WhatsApp con número internacional (54 9 …) y primero WhatsApp Business (regla de oro, 13/11/2026). v044.1 (STAGING AR). v044.1: aplicaciones base (sin prestación), menú para cambiar de aplicación con la misma sesión, P3 PRO.
    v044: Base compartida de los módulos de VAO POS.
    Un solo lugar para: dirección del servidor, sesión del comercio (el mismo PIN/token del POS), permisos por plan,
    navegación de vuelta al POS, mensajes y formato. Cada módulo es un HTML independiente que usa esta base.
@@ -9,7 +9,7 @@
   var qs = new URLSearchParams(location.search);
   var PREFIJO = String(qs.get('p') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
   var TOKEN_KEY = 'vao_token_' + PREFIJO;
-  var VAO = window.VAO = { prefijo: PREFIJO, config: null, prestaciones: null, soloLectura: false, version: 'v044.1' };
+  var VAO = window.VAO = { prefijo: PREFIJO, config: null, prestaciones: null, soloLectura: false, version: '046.6' };
 
   // v046.3: copia que guarda el POS en esta pestaña (sessionStorage, mismas claves que el POS V43.18). Vencida = no se usa.
   VAO._snap = function (k, min) { try { var o = JSON.parse(sessionStorage.getItem(k + PREFIJO) || 'null'); return o && o.t && (Date.now() - o.t) < min * 60000 ? o : null; } catch (e) { return null; } };
@@ -24,17 +24,20 @@
   VAO.esAndroid = function () { return /Android/i.test(navigator.userAgent || ''); };
 
   // Comunicación con el servidor: POST con texto plano (sin pre-vuelo). Nunca se mandan claves en la dirección.
-  VAO.api = function (action, data) {
-    var body = JSON.stringify({ action: action, prefijo: PREFIJO, data: Object.assign({ token: VAO.token() }, data || {}) });
-    VAO._red(+1);   // v045.5: indicador de conexión visible mientras el servidor responde
+  VAO.api = function (action, data, silencioso) {   // C6 (03/12/2026): silencioso = confirmación de fondo con la pantalla ya usable → sin el cartel «Conectando…»
+    var body = JSON.stringify({ action: action, prefijo: PREFIJO, data: Object.assign({ token: VAO.token(), cli: VAO._cli() }, data || {}) });   // v046.6: cli = lo que declara la pantalla (no es prueba)
+    if (!silencioso) VAO._red(+1);   // v045.5: indicador de conexión visible mientras el servidor responde
     return fetch(API_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body })
       .then(function (r) { return r.json(); })
       .then(function (j) {
-        VAO._red(-1);
+        if (!silencioso) VAO._red(-1);
         if (j && /sesi[oó]n/i.test(j.error || '') && /venci|inv[aá]lid|PIN/i.test(j.error || '')) VAO.sesionVencida(j.error);
         return j;
-      }, function (e) { VAO._red(-1, true); throw e; });
+      }, function (e) { if (!silencioso) VAO._red(-1, true); throw e; });
   };
+  // v046.6: identificación declarada de cada pedido (p = pantalla, v = su versión, c = esta base, d = dispositivo al azar guardado en el teléfono). Nunca datos personales.
+  VAO._disp = function () { try { var d = localStorage.getItem('vao_disp'); if (!d) { d = 'D-' + Math.random().toString(36).slice(2, 10); localStorage.setItem('vao_disp', d); } return d; } catch (e) { return ''; } };
+  VAO._cli = function () { var P = window.VAO_PAGINA || {}; return { p: String(P.id || ''), v: String(P.version || ''), c: VAO.version, d: VAO._disp() }; };
   // v045.5: píldora de estado de conexión (⏳ conectando / 📡 sin conexión). Solo informa: no reintenta nada por su cuenta.
   VAO._pend = 0;
   VAO._red = function (d, fallo) {
@@ -51,7 +54,7 @@
   };
   VAO.cargando = function (texto) { return '<div class="vao-tarjeta vao-centro" role="status"><div class="vao-grande" style="animation:vaoGira 1.2s linear infinite;display:inline-block">⏳</div><p>' + VAO.esc(texto || 'Cargando…') + '</p></div>'; };
   VAO.sinTildes = function (t) { return String(t == null ? '' : t).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase(); };
-  VAO.sinConexion = 'Sin conexión: no se registró nada nuevo. Revisá internet y volvé a intentar (no se duplica).';
+  VAO.sinConexion = 'Sin conexión con el servidor. Si estabas guardando algo, puede que haya quedado registrado: revisá antes de repetirlo. Si solo estabas mirando, no se cambió nada.';   // v046.6: antes decía «no se registró nada», y a veces sí se había registrado
 
   VAO.toast = function (msg, tipo) {
     var t = document.getElementById('vaoToast');
@@ -100,14 +103,14 @@
       bloqueo.classList.add('oculto'); cont.classList.remove('oculto');
       return r;
     };
-    var tok = VAO.token(), pedido = VAO.api('getConfig', { modoConsulta: true }).then(function (r) {   // v046.3: se pide siempre, ya mismo
+    // v046.3: con la copia del POS (misma sesión, menos de 30 min) y la herramienta habilitada en ella, la pantalla se muestra ya.
+    // La respuesta del servidor llega igual: si la sesión venció o la herramienta ya no está en el plan, se bloquea en ese momento.
+    var tok = VAO.token(), sc = VAO._snap('vao_snapcfg_', 30), habCopia = sc && sc.tok === tok && sc.d && sc.d.config &&
+      (!opts.modulo || (sc.d.prestaciones && sc.d.prestaciones.modulos && sc.d.prestaciones.modulos[opts.modulo] === true));
+    var pedido = VAO.api('getConfig', { modoConsulta: true }, !!habCopia).then(function (r) {   // v046.3: se pide siempre, ya mismo · C6: con copia, sin cartel
       if (r && !r.error && r.config) VAO._guardarSnap('vao_snapcfg_', { tok: tok, d: { config: r.config, cobro: r.cobro, prestaciones: r.prestaciones } });
       return r;
     });
-    // v046.3: con la copia del POS (misma sesión, menos de 30 min) y la herramienta habilitada en ella, la pantalla se muestra ya.
-    // La respuesta del servidor llega igual: si la sesión venció o la herramienta ya no está en el plan, se bloquea en ese momento.
-    var sc = VAO._snap('vao_snapcfg_', 30), habCopia = sc && sc.tok === tok && sc.d && sc.d.config &&
-      (!opts.modulo || (sc.d.prestaciones && sc.d.prestaciones.modulos && sc.d.prestaciones.modulos[opts.modulo] === true));
     if (habCopia) {
       var rapido = aplicar({ config: sc.d.config, prestaciones: sc.d.prestaciones, deCopia: true });
       pedido.then(function (r) { aplicar(r); }, function () {});   // sin conexión: queda lo de la copia; el servidor valida cada acción igual
@@ -157,10 +160,14 @@
       VAO.api(opts.accion, Object.assign({}, opts.datos, { motivo: motivo, operador: oper, opId: opId, confirmar: paso === 'confirmar' })).then(function (r) {
         btn.disabled = false;
         if (!r.success) { VAO.msg(m.querySelector('#anMsg'), r.error || 'No se pudo.', 'error'); return; }
+        if (r.vistaPrevia && r.parcial && Array.isArray(r.parcial.lineas)) {   // v046.5 (H1): anulación a medias → lo que ya se hizo y lo que falta (solo lo manda la anulación de ventas)
+          m.querySelector('#anPrevia').innerHTML = '<div class="vao-tarjeta" style="border-top-color:var(--naranja)"><b>Quedó a medias</b><ul style="padding-left:18px;margin:6px 0">' +
+            r.parcial.lineas.map(function (t) { return '<li>' + VAO.esc(t) + '</li>'; }).join('') + '</ul></div>';
+          VAO.msg(m.querySelector('#anMsg'), r.mensaje || 'Esta anulación quedó a medias: tocá Confirmar para terminarla.', 'aviso'); paso = 'confirmar'; btn.textContent = 'Confirmar anulación'; btn.classList.add('peligro'); btn.classList.remove('primario'); return; }
         if (r.vistaPrevia) { m.querySelector('#anPrevia').innerHTML = '<div class="vao-tarjeta" style="border-top-color:var(--naranja)"><b>Qué va a pasar</b>' + opts.describir(r.previa) + '</div>';
           VAO.msg(m.querySelector('#anMsg'), 'Vista previa: todavía no se cambió nada.', 'info'); paso = 'confirmar'; btn.textContent = 'Confirmar anulación'; btn.classList.add('peligro'); btn.classList.remove('primario'); return; }
         cerrar(); VAO.toast(r.mensaje, 'ok'); if (opts.alTerminar) opts.alTerminar(r);
-      }).catch(function () { btn.disabled = false; VAO.msg(m.querySelector('#anMsg'), VAO.sinConexion, 'error'); });
+      }).catch(function () { btn.disabled = false; VAO.msg(m.querySelector('#anMsg'), paso === 'confirmar' ? 'No sabemos si llegó. Tocá Confirmar de nuevo: si ya se hizo, VAO te lo confirma sin repetir nada.' : VAO.sinConexion, 'error'); });   // v046.4 (R2): al confirmar, la anulación pudo haberse hecho aunque la respuesta no llegó
     });
     m.querySelector('#anMotivo').focus();
   };
@@ -173,13 +180,13 @@
     if (VAO._prodsP) return VAO._prodsP;
     // v046.3: la copia completa del POS (menos de 10 min) se usa ya y se reemplaza por la del servidor apenas llega
     var sp = VAO._snap('vao_snapprod_', 10);
-    var pedir = function () { return VAO.api('getProductos', {}).then(function (r) {
+    var pedir = function (silencioso) { return VAO.api('getProductos', {}, silencioso).then(function (r) {   // C6: silencioso cuando ya se muestra la copia
       if (!r || r.error || !Array.isArray(r.productos)) throw new Error((r && r.error) || 'No se pudieron cargar los productos.');
       VAO._prods = r.productos; VAO._prodsEstado = 'ok'; VAO._guardarSnap('vao_snapprod_', { productos: r.productos, completo: true }); return VAO._prods;
     }); };
     if (sp && sp.completo === true && Array.isArray(sp.productos) && sp.productos.length) {
       VAO._prods = sp.productos; VAO._prodsEstado = 'ok';
-      pedir().catch(function () {});   // si falla, queda la copia; registrar una salida igual la controla el servidor (stock real)
+      pedir(true).catch(function () {});   // C6: de fondo, sin cartel · si falla, queda la copia; registrar una salida igual la controla el servidor (stock real)
       return Promise.resolve(VAO._prods);
     }
     VAO._prodsEstado = 'cargando';

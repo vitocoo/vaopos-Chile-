@@ -8,7 +8,7 @@
     "fiados": "9",
     "reportes": "13",
     "planes": "5.12-CL",
-    "misdatos": "2.5",
+    "misdatos": "2.8",
     "contrato": "3.3",
     "terminos": "2",
     "anular": "1",
@@ -25,7 +25,8 @@
     "sendwa": "3",
     "stock": "1",
     "voz": "1",
-    "recetas": "1"
+    "recetas": "1",
+    "catalogo": "2"
   },
   "comun": "047.7"
 }
